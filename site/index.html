@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Piyasa Pusulası</title>
+<style>
+  :root { --bg:#f4f5f7; --kart:#fff; --yazi:#1d2330; --soluk:#5d6677; --cizgi:#e2e5ea;
+          --yesil:#13804a; --yesil-a:#e3f4ea; --sari:#9a6b00; --sari-a:#fdf3d8; --kirmizi:#c0322b; --kirmizi-a:#fbe6e4; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:18px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--yazi); }
+  main { max-width:880px; margin:0 auto; padding:16px; }
+  h1 { font-size:28px; margin:8px 0 2px; }
+  .alt { color:var(--soluk); font-size:16px; margin:0 0 14px; }
+  .uyari { background:var(--sari-a); border-radius:12px; padding:12px 14px; font-size:15px; margin-bottom:16px; }
+  .filtre { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+  .filtre button { font:inherit; font-size:16px; padding:8px 16px; border-radius:999px; border:1px solid var(--cizgi);
+                   background:var(--kart); color:var(--yazi); cursor:pointer; }
+  .filtre button.secili { background:var(--yazi); color:#fff; border-color:var(--yazi); }
+  .kart { background:var(--kart); border-radius:16px; padding:16px; margin-bottom:12px; box-shadow:0 1px 3px rgba(0,0,0,.06);
+          border-left:6px solid var(--cizgi); }
+  .kart.olumlu { border-left-color:var(--yesil); } .kart.notr { border-left-color:#e0b100; } .kart.olumsuz { border-left-color:var(--kirmizi); }
+  .ust { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; }
+  .sira { color:var(--soluk); font-size:15px; }
+  .ad { font-size:22px; font-weight:700; margin:0; }
+  .fiyat { font-size:17px; color:var(--soluk); }
+  .rozet { white-space:nowrap; font-weight:700; padding:6px 12px; border-radius:999px; font-size:16px; }
+  .rozet.olumlu { background:var(--yesil-a); color:var(--yesil); }
+  .rozet.notr { background:var(--sari-a); color:var(--sari); }
+  .rozet.olumsuz { background:var(--kirmizi-a); color:var(--kirmizi); }
+  .ozet { margin:10px 0; }
+  .tablo { display:grid; grid-template-columns:auto repeat(3,1fr); gap:4px 12px; font-size:16px; align-items:center; }
+  .tablo .bas { color:var(--soluk); font-size:14px; text-align:right; }
+  .tablo .sol { color:var(--soluk); }
+  .tablo .d { text-align:right; font-variant-numeric:tabular-nums; font-weight:600; }
+  .art { color:var(--yesil); } .eks { color:var(--kirmizi); }
+  svg.grafik { width:100%; height:56px; margin-top:10px; display:block; }
+  details { margin-top:10px; font-size:16px; }
+  summary { cursor:pointer; color:var(--soluk); }
+  details ul { padding-left:20px; margin:8px 0 0; }
+  details li { margin-bottom:6px; }
+  details a { color:var(--yazi); }
+  .bos { text-align:center; color:var(--soluk); padding:40px 0; }
+  footer { color:var(--soluk); font-size:14px; margin:24px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🧭 Piyasa Pusulası</h1>
+  <p class="alt" id="guncelleme">Yükleniyor…</p>
+  <div class="uyari">⚠️ Bu sayfadaki sıralama bir bilgisayar modelinin tahminidir, <b>yatırım tavsiyesi değildir</b>.
+    Tahminler sık sık yanılır. “Geçmiş isabet” satırı, modelin son 6 ayda yönü ne sıklıkla doğru bildiğini gösterir
+    (%50 yazı-tura demektir).</div>
+  <div class="filtre" id="filtre"></div>
+  <div id="liste"><p class="bos">Veriler yükleniyor…</p></div>
+  <footer>Sıralama: model tahmini (günlük, haftalık, aylık) ile son 7 günün haber havası birleştirilerek yapılır.
+    🟢 Olumlu = diğerlerine göre en iyi beklenti, 🔴 Olumsuz = en zayıf beklenti. Veriler Yahoo Finance ve Google Haberler'den alınır, gecikmeli olabilir.</footer>
+</main>
+<script>
+const KATEGORILER = ["Tümü", "Borsa", "Değerli Maden", "Döviz"];
+const ETIKET = { olumlu: "🟢 Olumlu", notr: "🟡 Nötr", olumsuz: "🔴 Olumsuz" };
+let veri = null, secili = "Tümü";
+
+const sayi = (x, b = 2) => x == null ? "–" : x.toLocaleString("tr-TR", { minimumFractionDigits: b, maximumFractionDigits: b });
+const yuzde = x => x == null ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "") + "%" + sayi(Math.abs(x));
+const mutlak = x => "%" + sayi(Math.abs(x));
+const renk = x => x == null ? "" : x > 0 ? "art" : x < 0 ? "eks" : "";
+const kacis = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function fiyatYaz(v) {
+  const b = v.fiyat >= 1000 ? 0 : v.fiyat >= 10 ? 2 : 4;
+  const birim = v.birim === "TL" ? " ₺" : v.birim === "USD" ? " $" : " puan";
+  return sayi(v.fiyat, b) + birim;
+}
+
+function ozet(v) {
+  const p = [];
+  const a = v.degisim.ay;
+  if (a != null) p.push(`Son 1 ayda ${mutlak(a)} ${a >= 0 ? "yükseldi" : "düştü"}.`);
+  const t = v.tahmin.ay;
+  if (t != null) p.push(`Model önümüzdeki 1 ay için ${t >= 0 ? mutlak(t) + " yükseliş" : mutlak(t) + " düşüş"} bekliyor.`);
+  const h = v.haber;
+  if (h && h.adet) p.push(`Haberler ${h.skor > 0.15 ? "olumlu" : h.skor < -0.15 ? "olumsuz" : "karışık"} (${h.adet} haber).`);
+  return p.join(" ");
+}
+
+function grafik(seri, sinyal) {
+  const s = (seri || []).filter(x => x != null);
+  if (s.length < 2) return "";
+  const min = Math.min(...s), max = Math.max(...s), aralik = max - min || 1;
+  const nokta = s.map((y, i) => `${(i / (s.length - 1) * 300).toFixed(1)},${(52 - (y - min) / aralik * 48).toFixed(1)}`).join(" ");
+  const c = sinyal === "olumlu" ? "#13804a" : sinyal === "olumsuz" ? "#c0322b" : "#b58600";
+  return `<svg class="grafik" viewBox="0 0 300 56" preserveAspectRatio="none" aria-label="Son 90 günlük fiyat">
+    <polyline points="${nokta}" fill="none" stroke="${c}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+function kart(v, sira) {
+  const haberler = (v.haber && v.haber.basliklar || []).map(b =>
+    `<li><a href="${kacis(b.link)}" target="_blank" rel="noopener">${kacis(b.baslik)}</a></li>`).join("");
+  const satir = (ad, o, sinif) => `<div class="sol">${ad}</div>` +
+    ["gun", "hafta", "ay"].map(k => `<div class="d ${sinif ? renk(o[k]) : ""}">${sinif ? yuzde(o[k]) : (o[k] == null ? "–" : "%" + o[k])}</div>`).join("");
+  return `<article class="kart ${v.sinyal}">
+    <div class="ust">
+      <div><div class="sira">${sira}. sıra · ${kacis(v.kategori)}</div>
+        <p class="ad">${kacis(v.ad)}</p>
+        <div class="fiyat">${fiyatYaz(v)} <small>(${kacis(v.tarih)})</small></div></div>
+      <span class="rozet ${v.sinyal}">${ETIKET[v.sinyal]}</span>
+    </div>
+    <p class="ozet">${ozet(v)}</p>
+    <div class="tablo">
+      <div></div><div class="bas">1 gün</div><div class="bas">1 hafta</div><div class="bas">1 ay</div>
+      ${satir("Değişim", v.degisim, true)}
+      ${satir("Tahmin", v.tahmin, true)}
+      ${satir("Geçmiş isabet", v.isabet, false)}
+    </div>
+    ${grafik(v.gecmis, v.sinyal)}
+    ${haberler ? `<details><summary>Son haberler</summary><ul>${haberler}</ul></details>` : ""}
+  </article>`;
+}
+
+function ciz() {
+  document.getElementById("filtre").innerHTML = KATEGORILER.map(k =>
+    `<button class="${k === secili ? "secili" : ""}" data-k="${k}">${k === "Değerli Maden" ? "Değerli Madenler" : k}</button>`).join("");
+  const liste = veri.varliklar.filter(v => secili === "Tümü" || v.kategori === secili);
+  document.getElementById("liste").innerHTML = liste.length
+    ? liste.map((v, i) => kart(v, i + 1)).join("") : `<p class="bos">Bu grupta veri yok.</p>`;
+}
+
+document.getElementById("filtre").addEventListener("click", e => {
+  const k = e.target.dataset && e.target.dataset.k;
+  if (k) { secili = k; ciz(); }
+});
+
+(async () => {
+  try {
+    veri = window.VERI || await (await fetch("veri.json?t=" + Date.now())).json();
+    document.getElementById("guncelleme").textContent = "Son güncelleme: " + veri.guncelleme + " (Türkiye saati)";
+    ciz();
+  } catch (e) {
+    document.getElementById("guncelleme").textContent = "";
+    document.getElementById("liste").innerHTML = `<p class="bos">Veriler henüz hazır değil. Birkaç dakika sonra sayfayı yenileyin.</p>`;
+  }
+})();
+</script>
+</body>
+</html>
