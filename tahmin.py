@@ -223,9 +223,13 @@ def yuzde_degisim(s, gun):
 
 
 def standart(x):
+    """Aykiri degerlere dayanikli olcekleme (medyan / MAD), +-3 ile sinirli."""
     x = np.asarray(x, dtype=float)
-    sapma = x.std()
-    return (x - x.mean()) / sapma if sapma > 1e-9 else np.zeros_like(x)
+    medyan = np.median(x)
+    sapma = 1.4826 * np.median(np.abs(x - medyan))
+    if sapma < 1e-9:
+        sapma = x.std()
+    return np.clip((x - medyan) / sapma, -3, 3) if sapma > 1e-9 else np.zeros_like(x)
 
 
 # ------------------------------------------------------------------ ana
@@ -257,17 +261,26 @@ def main():
     print("Test modeli egitiliyor...")
     test_modeli = egit(X[egitim], Y[egitim], tohum=1)
     tahmin_test = tahmin_et([test_modeli], X[test])
-    isabet = {}
+    # isabet: yonu dogru bilme orani.
+    # beceri: isabet eksi "hep cogunluk yonunu soyleseydi" isabeti (Dolar/TL gibi hep
+    # yukselen seriler kolay yuksek isabet alir; gercek beceri bunun ustundeki kisimdir).
+    isabet, beceri = {}, {}
     for i in range(len(varliklar)):
         maske = sahip[test] == i
-        oranlar = []
+        oranlar, beceriler = [], []
         for h in range(len(UFUKLAR)):
             gercek = Y[test][maske, h]
             tahmin = tahmin_test[maske, h]
             gecerli = gercek != 0
-            oranlar.append(float((np.sign(gercek[gecerli]) == np.sign(tahmin[gecerli])).mean() * 100)
-                           if gecerli.sum() >= 20 else None)
+            if gecerli.sum() >= 20:
+                oran = float((np.sign(gercek[gecerli]) == np.sign(tahmin[gecerli])).mean() * 100)
+                yukari = float((gercek[gecerli] > 0).mean() * 100)
+                oranlar.append(oran)
+                beceriler.append(oran - max(yukari, 100 - yukari))
+            else:
+                oranlar.append(None)
         isabet[i] = oranlar
+        beceri[i] = float(np.mean(beceriler)) if beceriler else 0.0
 
     print("Nihai modeller (3 adet) tum veriyle egitiliyor...")
     modeller = [egit(X, Y, tohum=t) for t in (11, 22, 33)]
@@ -278,11 +291,7 @@ def main():
     sirali = [i for i in range(len(varliklar)) if i in son_pencere]
     tahmin_son = tahmin_et(modeller, [son_pencere[i] for i in sirali])
     z = tahmin_son @ np.array([0.2, 0.3, 0.5])           # ufuklarin agirlikli birlesimi
-    guven = []
-    for i in sirali:
-        degerler = [o for o in isabet[i] if o is not None]
-        ort = np.mean(degerler) if degerler else 50.0
-        guven.append(float(np.clip(0.5 + (ort - 50) / 10, 0.2, 1.0)))
+    guven = [float(np.clip(0.5 + beceri[i] / 10, 0.2, 1.0)) for i in sirali]
     duygu = np.array([haber[varliklar[i]["kod"]]["skor"] for i in sirali])
     skor = 0.75 * standart(z) * np.array(guven) + 0.25 * standart(duygu)
 
